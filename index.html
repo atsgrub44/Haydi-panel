@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Haydi Taşı – Bot Paneli</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --text:#1c1e21; --muted:#6b7280; --line:#e5e7eb; --brand:#0b7a4b; --user:#eef0f3; --bot:#dff5e8; --danger:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1a1e24; --text:#e8eaed; --muted:#9aa3af; --line:#2b3139; --brand:#2ea36f; --user:#262c34; --bot:#173a2b; --danger:#f97066; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:1100px; margin:0 auto; padding:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  h1 { font-size:20px; margin:0 0 12px; } h2 { font-size:16px; margin:0 0 8px; }
+  input, textarea, button { font:inherit; color:inherit; }
+  input, textarea { width:100%; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--card); margin:4px 0 8px; }
+  textarea { min-height:110px; resize:vertical; }
+  button { padding:9px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card); cursor:pointer; }
+  button.primary { background:var(--brand); border-color:var(--brand); color:#fff; }
+  button.danger { color:var(--danger); border-color:var(--danger); }
+  .login { max-width:380px; margin:12vh auto 0; }
+  .err { color:var(--danger); min-height:1.2em; margin:6px 0 0; font-size:14px; }
+  .top { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-bottom:10px; }
+  .top .who { color:var(--muted); font-size:13px; }
+  .tabs { display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap; }
+  .tabs button.on { background:var(--brand); color:#fff; border-color:var(--brand); }
+  .cnt { display:inline-block; min-width:20px; padding:0 6px; margin-left:6px; border-radius:99px; background:var(--user); color:var(--text); font-size:12px; }
+  .tabs button.on .cnt { background:rgba(255,255,255,.25); color:#fff; }
+  .layout { display:grid; grid-template-columns:340px 1fr; gap:10px; align-items:start; }
+  .list { max-height:75vh; overflow:auto; padding:6px; }
+  .item { padding:10px; border-radius:8px; cursor:pointer; border-bottom:1px solid var(--line); }
+  .item:hover, .item.sel { background:var(--user); }
+  .item .n { font-weight:600; } .item .s { color:var(--muted); font-size:13px; }
+  .item .q { font-size:13px; margin-top:2px; font-style:italic; }
+  .badge { display:inline-block; font-size:11px; padding:1px 7px; border-radius:99px; border:1px solid var(--line); margin-left:6px; color:var(--muted); }
+  .badge.warn { color:var(--danger); border-color:var(--danger); }
+  .back { display:none; margin-bottom:8px; }
+  .kv { display:grid; grid-template-columns:130px 1fr; gap:2px 10px; font-size:14px; margin:8px 0 12px; }
+  .kv div:nth-child(odd) { color:var(--muted); }
+  .msgs { display:flex; flex-direction:column; gap:8px; max-height:60vh; overflow:auto; padding:4px; }
+  .b { max-width:85%; padding:8px 12px; border-radius:12px; white-space:pre-wrap; word-break:break-word; }
+  .b.user { background:var(--user); align-self:flex-start; } .b.assistant { background:var(--bot); align-self:flex-end; }
+  .b small { display:block; color:var(--muted); font-size:11px; margin-top:4px; }
+  .note { margin-bottom:10px; } .note pre { white-space:pre-wrap; font:inherit; margin:6px 0; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
+  .muted { color:var(--muted); font-size:13px; }
+  @media (max-width:800px) {
+    .layout { grid-template-columns:1fr; }
+    .layout.has-sel .list { display:none; }
+    .layout:not(.has-sel) .detail { display:none; }
+    .back { display:inline-block; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script>
+// ====== AYARLAR ======
+const SUPABASE_URL = 'https://mfvymrjmmiqspdijcbcd.supabase.co';
+// Supabase > Project Settings > API Keys > "Publishable key" (herkese açık olabilir; GİZLİ anahtarı buraya ASLA yazmayın)
+const PUBLISHABLE_KEY = 'sb_publishable_1MyBliDHMWlVYsdGDqPWOw_zJtuN2sS';
+
+const $app = document.getElementById('app');
+const S = { session: null, tab: 'talep', convs: [], selected: null, msgs: [], notes: [], q: '' };
+const fmt = (d) => (d ? new Date(d).toLocaleString('tr-TR') : '-');
+
+// Güvenli DOM üretimi: müşteri metinleri asla HTML olarak yorumlanmaz (textContent)
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return e;
+}
+
+// ====== OTURUM ======
+const loadSession = () => { try { return JSON.parse(sessionStorage.getItem('hp') || 'null'); } catch { return null; } };
+function setSession(s) {
+  S.session = s;
+  if (s) sessionStorage.setItem('hp', JSON.stringify(s)); else sessionStorage.removeItem('hp');
+}
+async function authCall(grant, body) {
+  const r = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=${grant}`, {
+    method: 'POST', headers: { apikey: PUBLISHABLE_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error_description || j.msg || 'Giriş başarısız');
+  return { access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Math.floor(Date.now() / 1000) + (j.expires_in || 3600), email: j.user?.email || '' };
+}
+async function accessToken() {
+  const s = S.session;
+  if (!s) throw new Error('Oturum yok');
+  if (s.expires_at - 60 < Date.now() / 1000) {
+    try { setSession({ ...(await authCall('refresh_token', { refresh_token: s.refresh_token })) }); }
+    catch { setSession(null); render(); throw new Error('Oturum süresi doldu, tekrar giriş yapın'); }
+  }
+  return S.session.access_token;
+}
+async function api(path, { method = 'GET', body, prefer } = {}) {
+  const t = await accessToken();
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    method,
+    headers: { apikey: PUBLISHABLE_KEY, Authorization: `Bearer ${t}`, 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.message || `Hata ${r.status}`); }
+  const txt = await r.text();
+  return txt ? JSON.parse(txt) : null;
+}
+async function logout() {
+  try { if (S.session) await fetch(`${SUPABASE_URL}/auth/v1/logout`, { method: 'POST', headers: { apikey: PUBLISHABLE_KEY, Authorization: `Bearer ${S.session.access_token}` } }); } catch { /* yoksay */ }
+  setSession(null); S.selected = null; render();
+}
+
+// ====== VERİ ======
+const loadConvs = async () => { S.convs = await api('wa_conversations?select=wa_id,name,lead,consent_at,human_until,updated_at,created_at&order=updated_at.desc&limit=500'); };
+const loadNotes = async () => { S.notes = await api('wa_knowledge?select=id,title,content,active,updated_by,updated_at&order=id.desc'); };
+async function openConv(c) {
+  S.selected = c;
+  S.msgs = await api(`wa_history?wa_id=eq.${encodeURIComponent(c.wa_id)}&select=role,content,created_at&order=id.asc&limit=500`);
+}
+async function refreshAll() {
+  await Promise.all([loadConvs(), loadNotes()]);
+  if (S.selected) { const c = S.convs.find((x) => x.wa_id === S.selected.wa_id); if (c) await openConv(c); else S.selected = null; }
+}
+const guard = async (fn) => { try { await fn(); } catch (e) { alert(e.message || e); } };
+
+// ====== SINIFLANDIRMA ======
+const isTalep = (c) => !!(c.lead?.hizmet || (c.lead?.nereden_il && c.lead?.nereye_il));
+const isSikayet = (c) => c.lead?.etiket === 'sikayet' || c.lead?.etiket === 'geri_bildirim' || !!c.lead?.devir_nedeni;
+const FILTERS = { talep: isTalep, sikayet: isSikayet, hepsi: () => true };
+
+function leadLabel(k) {
+  return ({ hizmet: 'Hizmet', nereden_il: 'Nereden', nereye_il: 'Nereye', nereden_detay: 'Nereden (ayrıntı)', nereye_detay: 'Nereye (ayrıntı)', tarih: 'Taşınma tarihi', esya_ozeti: 'Eşya / Yük', ad: 'Ad', devir_nedeni: 'Devir nedeni', devir_zamani: 'Devir zamanı', etiket: 'Etiket', etiket_mesaji: 'Etiketi doğuran mesaj', etiket_zamani: 'Etiket zamanı' })[k] || k;
+}
+const leadValue = (k, v) => (k.endsWith('_zamani') ? fmt(v) : k === 'etiket' ? (v === 'sikayet' ? 'Şikâyet' : v === 'geri_bildirim' ? 'Geri bildirim' : v) : String(v));
+
+// ====== CSV ======
+function csvDownload() {
+  const clean = (v) => { const s = String(v ?? ''); return /^[=+\-@]/.test(s) ? "'" + s : s; };
+  const head = ['Son hareket', 'Ad', 'Telefon', 'Hizmet', 'Nereden', 'Nereden ayrıntı', 'Nereye', 'Nereye ayrıntı', 'Taşınma tarihi', 'Eşya/Yük', 'Etiket'];
+  const rows = S.convs.filter(isTalep).map((c) => { const l = c.lead || {}; return [fmt(c.updated_at), c.name, c.wa_id, l.hizmet, l.nereden_il, l.nereden_detay, l.nereye_il, l.nereye_detay, l.tarih, l.esya_ozeti, l.etiket]; });
+  const csv = '\ufeff' + [head, ...rows].map((r) => r.map((v) => `"${clean(v).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+  const a = h('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), download: 'talepler.csv' });
+  document.body.append(a); a.click(); a.remove();
+}
+
+// ====== GÖRÜNÜMLER ======
+function render() { $app.replaceChildren(S.session ? mainView() : loginView()); }
+
+function loginView() {
+  const err = h('p', { class: 'err' });
+  const email = h('input', { type: 'email', placeholder: 'E-posta', autocomplete: 'username' });
+  const pw = h('input', { type: 'password', placeholder: 'Şifre', autocomplete: 'current-password' });
+  const go = async () => {
+    err.textContent = '';
+    try {
+      setSession(await authCall('password', { email: email.value.trim(), password: pw.value }));
+      const ok = await api('rpc/is_panel_user', { method: 'POST', body: {} });
+      if (ok !== true) { setSession(null); throw new Error('Bu hesabın panel yetkisi yok'); }
+      await refreshAll(); render();
+    } catch (e) { setSession(null); err.textContent = e.message; }
+  };
+  pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  return h('div', { class: 'login card' }, h('h1', {}, 'Haydi Taşı Bot Paneli'), email, pw, h('button', { class: 'primary', onclick: go }, 'Giriş yap'), err,
+    h('p', { class: 'muted' }, 'Yalnızca yetkili kişiler içindir. Müşteri kişisel verileri görüntülenir.'));
+}
+
+function mainView() {
+  const tab = (id, label, n) => h('button', { class: S.tab === id ? 'on' : '', onclick: () => { S.tab = id; S.selected = null; render(); } }, label, n != null ? h('span', { class: 'cnt' }, n) : null);
+  return h('div', {},
+    h('div', { class: 'top' },
+      h('h1', {}, 'Haydi Taşı Bot Paneli'),
+      h('div', { class: 'row' },
+        h('span', { class: 'who' }, S.session.email),
+        h('button', { onclick: () => guard(async () => { await refreshAll(); render(); }) }, 'Yenile'),
+        h('button', { onclick: logout }, 'Çıkış'))),
+    h('div', { class: 'tabs' },
+      tab('talep', 'Taşınma Talepleri', S.convs.filter(isTalep).length),
+      tab('sikayet', 'Şikâyet & Geri Bildirim', S.convs.filter(isSikayet).length),
+      tab('hepsi', 'Tüm Konuşmalar', S.convs.length),
+      tab('notlar', 'Bilgi Notları')),
+    S.tab === 'notlar' ? notesView() : chatsView(S.tab));
+}
+
+function chatsView(key) {
+  const filter = FILTERS[key];
+  const listEl = h('div', { class: 'card list' });
+  const detailEl = h('div', { class: 'card detail' });
+  const layout = h('div', { class: 'layout' + (S.selected ? ' has-sel' : '') }, listEl, detailEl);
+  const box = h('div', {});
+
+  const itemEl = (c) => {
+    const l = c.lead || {};
+    const route = l.nereden_il && l.nereye_il ? `${l.nereden_il} → ${l.nereye_il}` : '';
+    const sub = [l.hizmet, route, l.tarih].filter(Boolean).join(' · ');
+    const tag = l.etiket === 'sikayet' ? h('span', { class: 'badge warn' }, 'şikâyet')
+      : l.etiket === 'geri_bildirim' ? h('span', { class: 'badge' }, 'geri bildirim')
+      : l.devir_nedeni ? h('span', { class: 'badge warn' }, 'devir') : null;
+    return h('div', { class: 'item' + (S.selected?.wa_id === c.wa_id ? ' sel' : ''), onclick: () => guard(async () => { await openConv(c); layout.className = 'layout has-sel'; fillItems(); fillDetail(); }) },
+      h('div', { class: 'n' }, c.name || c.wa_id, tag),
+      h('div', { class: 's' }, `${c.wa_id} · ${fmt(c.updated_at)}`),
+      sub ? h('div', { class: 's' }, sub) : null,
+      key === 'sikayet' && l.etiket_mesaji ? h('div', { class: 'q' }, `“${l.etiket_mesaji}”`) : null);
+  };
+
+  const fillItems = () => {
+    const q = S.q.trim().toLowerCase();
+    const arr = S.convs.filter(filter).filter((c) => !q || `${c.name || ''} ${c.wa_id}`.toLowerCase().includes(q));
+    box.replaceChildren(...(arr.length ? arr.map(itemEl) : [h('p', { class: 'muted' }, 'Kayıt yok.')]));
+  };
+
+  const fillDetail = () => {
+    const c = S.selected;
+    if (!c) { detailEl.replaceChildren(h('p', { class: 'muted' }, 'Soldan bir konuşma seçin.')); return; }
+    const lead = Object.entries(c.lead || {}).filter(([, v]) => v);
+    detailEl.replaceChildren(
+      h('button', { class: 'back', onclick: () => { S.selected = null; layout.className = 'layout'; fillItems(); fillDetail(); } }, '← Geri'),
+      h('h2', {}, c.name || 'İsimsiz müşteri'),
+      h('div', { class: 'kv' },
+        h('div', {}, 'Telefon'), h('div', {}, h('a', { href: `https://wa.me/${c.wa_id}`, target: '_blank', rel: 'noopener noreferrer' }, `+${c.wa_id}`)),
+        h('div', {}, 'KVKK onayı'), h('div', {}, c.consent_at ? fmt(c.consent_at) : 'Yok'),
+        ...lead.flatMap(([k, v]) => [h('div', {}, leadLabel(k)), h('div', {}, leadValue(k, v))])),
+      h('div', { class: 'msgs' }, S.msgs.length
+        ? S.msgs.map((m) => h('div', { class: 'b ' + m.role }, m.content, h('small', {}, `${m.role === 'user' ? 'Müşteri' : 'Bot'} · ${fmt(m.created_at)}`)))
+        : [h('p', { class: 'muted' }, 'Kayıtlı mesaj yok (30 günden eski mesajlar silinir).')]),
+      h('div', { class: 'row' },
+        h('button', { class: 'danger', onclick: () => guard(async () => {
+          if (!confirm('Bu müşterinin tüm konuşma ve ilan kayıtları kalıcı olarak silinecek (KVKK silme talebi). Emin misiniz?')) return;
+          await api('rpc/panel_delete_customer', { method: 'POST', body: { p_wa_id: c.wa_id } });
+          S.selected = null; await loadConvs(); render();
+        }) }, 'Müşteri verilerini sil')));
+  };
+
+  listEl.append(
+    key === 'talep' ? h('div', { class: 'row' }, h('button', { onclick: csvDownload }, 'CSV indir (Excel)')) : null,
+    h('input', { placeholder: 'Ara: isim veya telefon', value: S.q, oninput: (e) => { S.q = e.target.value; fillItems(); } }),
+    box);
+  fillItems(); fillDetail();
+  return layout;
+}
+
+function noteCard(n) {
+  const card = h('div', { class: 'card note' });
+  const show = () => card.replaceChildren(
+    h('strong', {}, n.title), h('span', { class: 'badge' + (n.active ? '' : ' warn') }, n.active ? 'Aktif' : 'Pasif'),
+    h('pre', {}, n.content),
+    h('div', { class: 'muted' }, `Son düzenleme: ${fmt(n.updated_at)}${n.updated_by ? ' · ' + n.updated_by : ''}`),
+    h('div', { class: 'row' },
+      h('button', { onclick: edit }, 'Düzenle'),
+      h('button', { onclick: () => guard(async () => { await api(`wa_knowledge?id=eq.${n.id}`, { method: 'PATCH', body: { active: !n.active }, prefer: 'return=minimal' }); await loadNotes(); render(); }) }, n.active ? 'Pasifleştir' : 'Aktifleştir'),
+      h('button', { class: 'danger', onclick: () => guard(async () => { if (!confirm('Bu not silinsin mi?')) return; await api(`wa_knowledge?id=eq.${n.id}`, { method: 'DELETE' }); await loadNotes(); render(); }) }, 'Sil')));
+  const edit = () => {
+    const t = h('input', { value: n.title }); const c = h('textarea', {}, n.content);
+    card.replaceChildren(t, c, h('div', { class: 'row' },
+      h('button', { class: 'primary', onclick: () => guard(async () => { await api(`wa_knowledge?id=eq.${n.id}`, { method: 'PATCH', body: { title: t.value.trim(), content: c.value.trim() }, prefer: 'return=minimal' }); await loadNotes(); render(); }) }, 'Kaydet'),
+      h('button', { onclick: show }, 'Vazgeç')));
+  };
+  show();
+  return card;
+}
+
+function notesView() {
+  const t = h('input', { placeholder: 'Başlık (örn. Kampanya, Çalışma saatleri, Sık sorulan soru)' });
+  const c = h('textarea', { placeholder: 'Botun müşterilere söylemesini istediğiniz bilgiyi yazın. Aktif notlar bir sonraki mesajdan itibaren kullanılır.' });
+  return h('div', {},
+    h('div', { class: 'card note' }, h('h2', {}, 'Yeni bilgi notu'), t, c,
+      h('button', { class: 'primary', onclick: () => guard(async () => {
+        if (!t.value.trim() || !c.value.trim()) throw new Error('Başlık ve metin boş olamaz');
+        await api('wa_knowledge', { method: 'POST', body: { title: t.value.trim(), content: c.value.trim() }, prefer: 'return=minimal' });
+        await loadNotes(); render();
+      }) }, 'Ekle'),
+      h('p', { class: 'muted' }, 'Notlar botun cevap verirken başvurduğu bilgilerdir. Kesin fiyat, sözleşme veya hukuki vaat yazmayın; müşteri verisi (isim, telefon) eklemeyin.')),
+    ...(S.notes.length ? S.notes.map(noteCard) : [h('p', { class: 'muted' }, 'Henüz not yok.')]));
+}
+
+// ====== BAŞLAT ======
+S.session = loadSession();
+if (S.session) { refreshAll().then(render).catch(() => { setSession(null); render(); }); }
+render();
+</script>
+</body>
+</html>

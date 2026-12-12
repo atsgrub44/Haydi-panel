@@ -43,7 +43,7 @@
   .b.user { background:var(--user); align-self:flex-start; } .b.assistant { background:var(--bot); align-self:flex-end; }
   .b small { display:block; color:var(--muted); font-size:11px; margin-top:4px; }
   .note { margin-bottom:10px; } .note pre { white-space:pre-wrap; font:inherit; margin:6px 0; }
-  .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; align-items:center; }
   .muted { color:var(--muted); font-size:13px; }
   @media (max-width:800px) {
     .layout { grid-template-columns:1fr; }
@@ -62,7 +62,7 @@ const SUPABASE_URL = 'https://mfvymrjmmiqspdijcbcd.supabase.co';
 const PUBLISHABLE_KEY = 'sb_publishable_1MyBliDHMWlVYsdGDqPWOw_zJtuN2sS';
 
 const $app = document.getElementById('app');
-const S = { session: null, tab: 'talep', convs: [], selected: null, msgs: [], notes: [], q: '' };
+const S = { session: null, tab: 'talep', convs: [], selected: null, msgs: [], notes: [], q: '', last: null, lastEl: null, countEls: {}, fillItems: null, fillDetail: null };
 const fmt = (d) => (d ? new Date(d).toLocaleString('tr-TR') : '-');
 
 // Güvenli DOM üretimi: müşteri metinleri asla HTML olarak yorumlanmaz (textContent)
@@ -129,6 +129,7 @@ async function openConv(c) {
 }
 async function refreshAll() {
   await Promise.all([loadConvs(), loadNotes()]);
+  S.last = new Date();
   if (S.selected) { const c = S.convs.find((x) => x.wa_id === S.selected.wa_id); if (c) await openConv(c); else S.selected = null; }
 }
 const guard = async (fn) => { try { await fn(); } catch (e) { alert(e.message || e); } };
@@ -139,7 +140,7 @@ const isSikayet = (c) => c.lead?.etiket === 'sikayet' || c.lead?.etiket === 'ger
 const FILTERS = { talep: isTalep, sikayet: isSikayet, hepsi: () => true };
 
 function leadLabel(k) {
-  return ({ hizmet: 'Hizmet', nereden_il: 'Nereden', nereye_il: 'Nereye', nereden_detay: 'Nereden (ayrıntı)', nereye_detay: 'Nereye (ayrıntı)', tarih: 'Taşınma tarihi', esya_ozeti: 'Eşya / Yük', ad: 'Ad', devir_nedeni: 'Devir nedeni', devir_zamani: 'Devir zamanı', etiket: 'Etiket', etiket_mesaji: 'Etiketi doğuran mesaj', etiket_zamani: 'Etiket zamanı' })[k] || k;
+  return ({ hizmet: 'Hizmet', nereden_il: 'Nereden', nereye_il: 'Nereye', nereden_detay: 'Nereden (ayrıntı)', nereye_detay: 'Nereye (ayrıntı)', tarih: 'Taşınma tarihi', esya_ozeti: 'Eşya / Yük', ad: 'Ad', devir_nedeni: 'Devir nedeni', devir_zamani: 'Devir zamanı', etiket: 'Etiket', etiket_mesaji: 'Etiketi doğuran mesaj', etiket_zamani: 'Etiket zamanı', son_hata: 'Son hata' })[k] || k;
 }
 const leadValue = (k, v) => (k.endsWith('_zamani') ? fmt(v) : k === 'etiket' ? (v === 'sikayet' ? 'Şikâyet' : v === 'geri_bildirim' ? 'Geri bildirim' : v) : String(v));
 
@@ -174,13 +175,25 @@ function loginView() {
     h('p', { class: 'muted' }, 'Yalnızca yetkili kişiler içindir. Müşteri kişisel verileri görüntülenir.'));
 }
 
+function updateCounts() {
+  const n = { talep: S.convs.filter(isTalep).length, sikayet: S.convs.filter(isSikayet).length, hepsi: S.convs.length };
+  for (const [k, el] of Object.entries(S.countEls)) if (el && n[k] != null) el.textContent = n[k];
+}
+
 function mainView() {
-  const tab = (id, label, n) => h('button', { class: S.tab === id ? 'on' : '', onclick: () => { S.tab = id; S.selected = null; render(); } }, label, n != null ? h('span', { class: 'cnt' }, n) : null);
+  S.fillItems = null; S.fillDetail = null; S.countEls = {};
+  const tab = (id, label, n) => {
+    const cnt = n != null ? h('span', { class: 'cnt' }, n) : null;
+    if (cnt) S.countEls[id] = cnt;
+    return h('button', { class: S.tab === id ? 'on' : '', onclick: () => { S.tab = id; S.selected = null; render(); } }, label, cnt);
+  };
+  S.lastEl = h('span', { class: 'who' }, S.last ? 'Son yenileme: ' + S.last.toLocaleTimeString('tr-TR') : '');
   return h('div', {},
     h('div', { class: 'top' },
       h('h1', {}, 'Haydi Taşı Bot Paneli'),
       h('div', { class: 'row' },
         h('span', { class: 'who' }, S.session.email),
+        S.lastEl,
         h('button', { onclick: () => guard(async () => { await refreshAll(); render(); }) }, 'Yenile'),
         h('button', { onclick: logout }, 'Çıkış'))),
     h('div', { class: 'tabs' },
@@ -222,6 +235,7 @@ function chatsView(key) {
     const c = S.selected;
     if (!c) { detailEl.replaceChildren(h('p', { class: 'muted' }, 'Soldan bir konuşma seçin.')); return; }
     const lead = Object.entries(c.lead || {}).filter(([, v]) => v);
+    const open = !!(c.lead?.etiket || c.lead?.devir_nedeni);
     detailEl.replaceChildren(
       h('button', { class: 'back', onclick: () => { S.selected = null; layout.className = 'layout'; fillItems(); fillDetail(); } }, '← Geri'),
       h('h2', {}, c.name || 'İsimsiz müşteri'),
@@ -233,11 +247,18 @@ function chatsView(key) {
         ? S.msgs.map((m) => h('div', { class: 'b ' + m.role }, m.content, h('small', {}, `${m.role === 'user' ? 'Müşteri' : 'Bot'} · ${fmt(m.created_at)}`)))
         : [h('p', { class: 'muted' }, 'Kayıtlı mesaj yok (30 günden eski mesajlar silinir).')]),
       h('div', { class: 'row' },
+        open ? h('button', { class: 'primary', onclick: () => guard(async () => {
+          await api('rpc/panel_resolve', { method: 'POST', body: { p_wa_id: c.wa_id } });
+          await loadConvs();
+          S.selected = S.convs.find((x) => x.wa_id === c.wa_id) || null;
+          updateCounts(); fillItems(); fillDetail();
+        }) }, 'Çözüldü olarak işaretle') : null,
         h('button', { class: 'danger', onclick: () => guard(async () => {
           if (!confirm('Bu müşterinin tüm konuşma ve ilan kayıtları kalıcı olarak silinecek (KVKK silme talebi). Emin misiniz?')) return;
           await api('rpc/panel_delete_customer', { method: 'POST', body: { p_wa_id: c.wa_id } });
           S.selected = null; await loadConvs(); render();
         }) }, 'Müşteri verilerini sil')));
+    const mb = detailEl.querySelector('.msgs'); if (mb) mb.scrollTop = mb.scrollHeight;
   };
 
   listEl.append(
@@ -245,6 +266,7 @@ function chatsView(key) {
     h('input', { placeholder: 'Ara: isim veya telefon', value: S.q, oninput: (e) => { S.q = e.target.value; fillItems(); } }),
     box);
   fillItems(); fillDetail();
+  S.fillItems = fillItems; S.fillDetail = fillDetail;
   return layout;
 }
 
@@ -281,6 +303,27 @@ function notesView() {
       h('p', { class: 'muted' }, 'Notlar botun cevap verirken başvurduğu bilgilerdir. Kesin fiyat, sözleşme veya hukuki vaat yazmayın; müşteri verisi (isim, telefon) eklemeyin.')),
     ...(S.notes.length ? S.notes.map(noteCard) : [h('p', { class: 'muted' }, 'Henüz not yok.')]));
 }
+
+// ====== OTOMATİK YENİLEME (her 20 sn; notlar sekmesinde yazdıklarınız bozulmaz) ======
+async function softRefresh() {
+  if (!S.session || document.hidden) return;
+  await loadConvs();
+  S.last = new Date();
+  if (S.lastEl) S.lastEl.textContent = 'Son yenileme: ' + S.last.toLocaleTimeString('tr-TR');
+  updateCounts();
+  if (S.fillItems) S.fillItems();
+  if (S.selected && S.fillDetail) {
+    const c = S.convs.find((x) => x.wa_id === S.selected.wa_id);
+    if (c) {
+      const msgs = await api(`wa_history?wa_id=eq.${encodeURIComponent(c.wa_id)}&select=role,content,created_at&order=id.asc&limit=500`);
+      const changed = msgs.length !== S.msgs.length || JSON.stringify(c.lead) !== JSON.stringify(S.selected.lead);
+      S.selected = c; S.msgs = msgs;
+      if (changed) S.fillDetail();
+    }
+  }
+}
+setInterval(() => softRefresh().catch(() => {}), 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) softRefresh().catch(() => {}); });
 
 // ====== BAŞLAT ======
 S.session = loadSession();
